@@ -30,10 +30,13 @@ if(NOT OpenSSL_FOUND)
 endif()
 
 # add spdlog for logging
-find_package(spdlog REQUIRED CONFIG)
+if(NOT TARGET spdlog::spdlog)
+    find_package(spdlog REQUIRED CONFIG)
+endif()
 
-# add nlohmann_json for JSON handling
-find_package(nlohmann_json REQUIRED CONFIG)
+if(NOT TARGET nlohmann_json::nlohmann_json)
+    find_package(nlohmann_json REQUIRED CONFIG)
+endif()
 
 # fetch base64
 set(BASE64_ENABLE_TESTING OFF CACHE BOOL "Disable base64 testing" FORCE)
@@ -64,7 +67,7 @@ target_include_directories(cartesiapp PRIVATE
 
 target_link_libraries(cartesiapp
     PRIVATE
-    spdlog::spdlog_header_only
+    spdlog::spdlog
     nlohmann_json::nlohmann_json
     ${OPENSSL_LIBRARIES}
     base64

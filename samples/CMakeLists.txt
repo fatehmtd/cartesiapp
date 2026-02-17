@@ -3,7 +3,9 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # add spdlog for logging
-find_package(spdlog REQUIRED CONFIG)
+if(NOT TARGET spdlog::spdlog)
+    find_package(spdlog REQUIRED CONFIG)
+endif()
 
 # Create a custom target to copy data folder (runs only once)
 add_custom_target(copy_data_folder ALL
@@ -26,7 +28,7 @@ add_dependencies(CartesiaPP_Sample_TTS_Bytes copy_data_folder)
 target_link_libraries(CartesiaPP_Sample_TTS_Bytes
     PRIVATE
     cartesiapp
-    spdlog::spdlog_header_only
+    spdlog::spdlog
 )
 
 # Speech-to-Text with File sample
@@ -37,7 +39,7 @@ add_executable(CartesiaPP_Sample_STT_File
 target_link_libraries(CartesiaPP_Sample_STT_File
     PRIVATE
     cartesiapp
-    spdlog::spdlog_header_only
+    spdlog::spdlog
 )
 
 # Text to Speech with streaming sample
@@ -48,7 +50,7 @@ add_executable(CartesiaPP_Sample_TTS_Streaming
 target_link_libraries(CartesiaPP_Sample_TTS_Streaming
     PRIVATE
     cartesiapp
-    spdlog::spdlog_header_only
+    spdlog::spdlog
 )
 
 # Speech to Text with streaming sample
@@ -59,7 +61,7 @@ add_executable(CartesiaPP_Sample_STT_Streaming
 target_link_libraries(CartesiaPP_Sample_STT_Streaming
     PRIVATE
     cartesiapp
-    spdlog::spdlog_header_only
+    spdlog::spdlog
 )
 
 
