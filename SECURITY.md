@@ -80,14 +80,26 @@ When using CartesiaPP:
 
 ### Dependencies
 
-CartesiaPP relies on several third-party libraries:
+CartesiaPP relies on several third-party libraries, all fetched and built from source via
+CMake FetchContent by default (or reused from a system install if present):
 
-- **Boost.Beast**: For HTTP/WebSocket communications
-- **OpenSSL**: For TLS/SSL encryption
-- **nlohmann/json**: For JSON parsing
-- **spdlog**: For logging
+- **libcurl**: REST/HTTP communication
+- **libwebsockets** (POSIX) / **WinHTTP** (Windows): WebSocket communication
+- **mbedTLS**: TLS/SSL encryption on non-Windows platforms (Windows uses the OS's own
+  Schannel/WinHTTP TLS stack instead)
+- **nlohmann/json**: JSON parsing
+- **spdlog**: Logging
 
-Keep these dependencies updated to receive security patches.
+Keep these dependencies updated to receive security patches — bump the pinned `GIT_TAG`
+values in the top-level `CMakeLists.txt`.
+
+### TLS certificate verification
+
+Certificate verification is **on** by default on every platform. mbedTLS (the non-Windows
+TLS backend) ships with no built-in trust anchors, so CartesiaPP downloads curl's official
+`cacert.pem` bundle into the build tree at CMake configure time and uses it by default —
+see `docs/transport.md` for details and how to supply your own CA bundle if you relocate the
+installed binary away from the build tree.
 
 ### Logging
 

@@ -33,54 +33,42 @@ jobs:
         include:
           - os: windows-latest
             asset_name: cartesiapp-windows
-            asset_path: build/samples/Release/*.exe
           - os: ubuntu-latest
             asset_name: cartesiapp-linux
-            asset_path: build/samples/CartesiaPP_Sample_*
           - os: macos-latest
             asset_name: cartesiapp-macos
-            asset_path: build/samples/CartesiaPP_Sample_*
-            
+
     runs-on: ${{ matrix.os }}
 
     steps:
     - uses: actions/checkout@v4
 
-    - name: Setup vcpkg (Windows)
-      if: matrix.os == 'windows-latest'
-      run: |
-        git clone https://github.com/Microsoft/vcpkg.git
-        .\vcpkg\bootstrap-vcpkg.bat
-        .\vcpkg\vcpkg.exe integrate install
-        .\vcpkg\vcpkg.exe install boost-beast spdlog nlohmann-json openssl
-
-    - name: Setup vcpkg (Unix)
-      if: matrix.os != 'windows-latest'
-      run: |
-        git clone https://github.com/Microsoft/vcpkg.git
-        ./vcpkg/bootstrap-vcpkg.sh
-        sudo ./vcpkg/vcpkg integrate install
-        ./vcpkg/vcpkg install boost-beast spdlog nlohmann-json openssl
+    # All dependencies (spdlog, nlohmann-json, mbedTLS, curl, libwebsockets/WinHTTP,
+    # CLI11, cppcodec) are fetched and built from source via CMake FetchContent — no
+    # vcpkg, no Boost, no manually-installed system packages required.
 
     - name: Configure CMake
-      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DCMAKE_TOOLCHAIN_FILE=${{github.workspace}}/vcpkg/scripts/buildsystems/vcpkg.cmake
+      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}}
 
     - name: Build
-      run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}}
+      run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --parallel
 
     - name: Package artifacts (Windows)
       if: matrix.os == 'windows-latest'
+      shell: pwsh
       run: |
-        mkdir release
-        copy build\samples\Release\*.exe release\
-        copy build\lib\cartesiapp\Release\cartesiapp.lib release\
+        New-Item -ItemType Directory -Path release | Out-Null
+        Get-ChildItem -Path build\samples -Recurse -Filter *.exe | ForEach-Object {
+          Copy-Item $_.FullName -Destination release\
+        }
+        Copy-Item build\lib\cartesiapp\${{env.BUILD_TYPE}}\cartesiapp.lib -Destination release\
         tar -czf ${{ matrix.asset_name }}.tar.gz -C release .
 
     - name: Package artifacts (Unix)
       if: matrix.os != 'windows-latest'
       run: |
         mkdir release
-        cp build/samples/CartesiaPP_Sample_* release/ || true
+        find build/samples -maxdepth 2 -type f -name 'CartesiaPP_Sample_*' -exec cp {} release/ \;
         cp build/lib/cartesiapp/libcartesiapp.a release/
         tar -czf ${{ matrix.asset_name }}.tar.gz -C release .
 

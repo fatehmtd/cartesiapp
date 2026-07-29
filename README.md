@@ -4,34 +4,52 @@
 
 # CartesiaPP
 
-C++ wrapper for the Cartesia.ai audio processing API. Supports text-to-speech synthesis and speech-to-text transcription via REST and WebSocket connections.
+C++ client for the [Cartesia.ai](https://cartesia.ai) API — text-to-speech and speech-to-text, over REST, Server-Sent Events, and WebSocket.
 
 ## Features
 
-- **Text-to-Speech**: Generate audio from text with various voice options and output formats
-- **Speech-to-Text**: Transcribe audio files or byte streams to text with word-level timing
-- **Voice Management**: List and retrieve available voices with filtering options
-- **Multiple Output Formats**: WAV, MP3, PCM with configurable sample rates and encodings
-- **Streaming Support**: Real-time audio processing via WebSocket connections
+| Area | REST | Streaming |
+|------|------|-----------|
+| Text-to-Speech | `/tts/bytes`, `/tts/sse` | `/tts/websocket` |
+| Speech-to-Text | `/stt` (batch) | `/stt/websocket` (manual), `/stt/turns/websocket` (auto turn detection) |
+| Voices | list, get | — |
+| Auth | short-lived access tokens (`/access-token`) | — |
+
+- 35+ languages, `sonic-3.5`/`sonic-3`/`sonic-latest` TTS models, `ink-whisper`/`ink-2` STT models
+- Word- and phoneme-level timestamps, 50+ emotion presets, pronunciation dictionaries
+- Multiplexed TTS contexts and manual or server-driven (turn-detected) STT sessions
+- See [docs/api_coverage.md](docs/api_coverage.md) for the exact endpoint/parameter checklist
+
+## Requirements
+
+| Dependency | Fetched automatically? |
+|---|---|
+| spdlog, nlohmann-json | Yes (CMake FetchContent, or reused if already on the system) |
+| libcurl | Yes — built from source with mbedTLS (non-Windows) or Schannel (Windows) |
+| libwebsockets | Yes, non-Windows only — Windows uses the native WinHTTP WebSocket API instead |
+| mbedTLS | Yes, non-Windows only — shared TLS backend for curl and libwebsockets |
+| CLI11, cppcodec | Yes, sample applications only |
+
+No vcpkg, no Boost, no manually-installed system packages. Everything is resolved via `find_package` first (so a system-installed copy is reused if present) and falls back to building from source otherwise.
 
 ## Build
-
-Requires CMake 3.16+ and vcpkg for dependencies.
-
-### Building from Source
 
 ```bash
 git clone https://github.com/fatehmtd/cartesiapp.git
 cd cartesiapp
-cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=[vcpkg-root]/scripts/buildsystems/vcpkg.cmake
+cmake -B build
 cmake --build build
 ```
 
-### Using as a Dependency
+Library-only build (skip the sample applications):
 
-#### CMake FetchContent
+```bash
+cmake -B build -DCARTESIAPP_BUILD_SAMPLES=OFF
+```
 
-Add CartesiaPP as a dependency in your CMake project:
+## Integrating into your project
+
+### CMake FetchContent
 
 ```cmake
 include(FetchContent)
@@ -39,306 +57,198 @@ include(FetchContent)
 FetchContent_Declare(
     cartesiapp
     GIT_REPOSITORY https://github.com/fatehmtd/cartesiapp.git
-    GIT_TAG        main  # or specify a specific tag/commit
+    GIT_TAG        main  # or a specific tag/commit
 )
-
 FetchContent_MakeAvailable(cartesiapp)
 
-# Link to your target
 target_link_libraries(your_target PRIVATE cartesiapp)
 ```
 
-#### Git Submodule
-
-Add CartesiaPP as a git submodule:
+### Git submodule
 
 ```bash
-# Add as submodule
 git submodule add https://github.com/fatehmtd/cartesiapp.git deps/cartesiapp
 git submodule update --init --recursive
+```
 
-# In your CMakeLists.txt
+```cmake
 add_subdirectory(deps/cartesiapp)
 target_link_libraries(your_target PRIVATE cartesiapp)
 ```
 
-#### vcpkg (if available)
+## Quick start
+
+Set your API key:
 
 ```bash
-vcpkg install cartesiapp
+export CARTESIA_API_KEY=sk_car_...
 ```
 
-Then in your CMakeLists.txt:
+Each client below is constructed independently — there's no monolithic "do everything" facade. All accept an optional injected transport (`shared_ptr<transport::IHttpTransport>` / `shared_ptr<transport::IWebSocketTransport>`), so you can substitute a fake for testing.
 
-```cmake
-find_package(cartesiapp CONFIG REQUIRED)
-target_link_libraries(your_target PRIVATE cartesiapp::cartesiapp)
-```
-
-## Usage
-
-Set your API key as an environment variable:
-
-```bash
-export CARTESIA_API_KEY=your_api_key_here
-```
-
-### Basic Text-to-Speech (Bytes)
-
-```cpp
-### Basic Text-to-Speech (Bytes)
+### Text-to-Speech (REST)
 
 ```cpp
 #include <cartesiapp/cartesiapp.hpp>
 
-cartesiapp::Cartesia client(apiKey);
+cartesiapp::VoicesClient voices(apiKey);
+auto page = voices.listTyped({});
 
-// Get available voices
-cartesiapp::request::VoiceListRequest voiceRequest;
-voiceRequest.gender = cartesiapp::request::voice_gender::FEMININE;
-auto voices = client.getVoiceList(voiceRequest);
+cartesiapp::TtsRestClient tts(apiKey);
+cartesiapp::TtsBytesRequest request;
+request.transcript = "Hello world, this is a test message.";
+request.voice.id = page.data.front().id;
+request.output_format.container = cartesiapp::tts::container::WAV;
+request.output_format.sample_rate = cartesiapp::sample_rate::SR_44100;
 
-// Configure TTS request
-cartesiapp::request::TTSBytesRequest ttsRequest;
-ttsRequest.transcript = "Hello world, this is a test message.";
-ttsRequest.voice.id = voices.voices[0].id;
-ttsRequest.output_format.container = cartesiapp::request::container::WAV;
-ttsRequest.output_format.encoding = cartesiapp::request::tts_encoding::PCM_S16LE;
-ttsRequest.output_format.sample_rate = cartesiapp::request::sample_rate::SR_44100;
-
-// Generate audio
-std::string audioData = client.ttsBytes(ttsRequest);
-
-// Save to file
-std::ofstream outFile("output.wav", std::ios::binary);
-outFile.write(audioData.data(), audioData.size());
+auto audio = tts.bytes(request); // std::vector<uint8_t>
 ```
 
-### Streaming Text-to-Speech
+See [`samples/tts-bytes/main.cpp`](samples/tts-bytes/main.cpp).
+
+### Text-to-Speech (SSE)
 
 ```cpp
-#include <cartesiapp/streaming_tts.hpp>
+cartesiapp::TtsGenerationRequest request;
+request.transcript = "Streamed over server-sent events.";
+request.voice.id = voiceId;
 
-class MyTTSListener : public cartesiapp::TTSResponseListener {
-public:
-    void onAudioChunkReceived(const cartesiapp::response::tts::AudioChunkResponse& response) override {
-        // Process audio chunks in real-time
-        processAudioChunk(response.data);
-    }
-    
-    void onDoneReceived(const cartesiapp::response::tts::DoneResponse& response) override {
-        spdlog::info("TTS complete");
-    }
-};
+tts.sse(request, [](const cartesiapp::TtsStreamEvent& event) {
+    if (event.type == "chunk") writeAudio(event.audio);
+});
+```
 
-auto listener = std::make_shared<MyTTSListener>();
-auto websocketClient = std::make_unique<cartesiapp::TTSWebsocketClient>(apiKey, apiVersion);
-websocketClient->registerTTSListener(listener);
-websocketClient->connectAndStart();
+See [`samples/tts-sse/main.cpp`](samples/tts-sse/main.cpp).
 
-cartesiapp::request::tts::GenerationRequest request;
+### Text-to-Speech (WebSocket)
+
+```cpp
+cartesiapp::TtsRealtimeClient client(apiKey);
+client.setOnEvent([](const cartesiapp::TtsStreamEvent& event) {
+    if (event.type == "chunk") writeAudio(event.audio);
+});
+client.connect();
+
+cartesiapp::TtsGenerationRequest request;
 request.transcript = "Your text here";
 request.voice.id = "voice-id";
-websocketClient->requestTTS(request);
+request.context_id = "context-1";
+client.sendGeneration(request);
 ```
 
-### Speech-to-Text (File)
+See [`samples/tts-streaming/main.cpp`](samples/tts-streaming/main.cpp).
+
+### Speech-to-Text (batch)
 
 ```cpp
-cartesiapp::request::stt::BatchRequest sttRequest;
-auto response = client.sttWithFile("audio.mp3", sttRequest);
+cartesiapp::SttRestClient stt(apiKey);
+auto result = stt.transcribeFileTyped("audio.mp3", {});
 
-std::cout << "Transcribed: " << response.text << std::endl;
-std::cout << "Duration: " << response.duration << " seconds" << std::endl;
-
-// Word-level timestamps
-for (const auto& word : response.words) {
-    std::cout << word.word << " [" << word.start << "-" << word.end << "ms]" << std::endl;
+std::cout << result.text << " (" << result.duration << "s)\n";
+for (const auto& word : result.words) {
+    std::cout << word.word << " [" << word.start << "-" << word.end << "s]\n";
 }
 ```
 
-### Streaming Speech-to-Text
+See [`samples/stt-file/main.cpp`](samples/stt-file/main.cpp).
+
+### Speech-to-Text (manual WebSocket)
 
 ```cpp
-#include <cartesiapp/streaming_stt.hpp>
+cartesiapp::SttRealtimeClient client(apiKey);
+client.setOnTranscript([](const cartesiapp::SttTranscriptEvent& event) {
+    std::cout << (event.is_final ? "[final] " : "[partial] ") << event.text << "\n";
+});
 
-class MySTTListener : public cartesiapp::STTResponseListener {
-public:
-    void onTranscriptionReceived(const cartesiapp::response::stt::TranscriptionResponse& response) override {
-        std::cout << "Partial: " << response.text << std::endl;
-        if (response.is_final) {
-            std::cout << "Final: " << response.text << std::endl;
-        }
-    }
-};
+cartesiapp::SttRealtimeConfig config;
+config.sample_rate = cartesiapp::sample_rate::SR_16000;
+client.connect(config);
 
-cartesiapp::STTWebsocketClient sttClient(apiKey, model, "en", encoding, sampleRate);
-auto listener = std::make_shared<MySTTListener>();
-sttClient.registerSTTListener(listener);
-sttClient.connectAndStart();
-
-// Stream audio data
-sttClient.writeAudioBytes(audioBuffer.data(), audioBuffer.size());
+client.sendAudio(audioChunk);
+client.sendFinalize(); // caller decides when to finalize
 ```
 
-## Sample Applications
+See [`samples/stt-streaming/main.cpp`](samples/stt-streaming/main.cpp).
 
-The `samples/` directory contains working examples demonstrating all library features:
+### Speech-to-Text (auto turn detection)
 
-### Text-to-Speech Samples
+```cpp
+cartesiapp::SttTurnsRealtimeClient client(apiKey);
+client.setOnTurnEvent([](const cartesiapp::SttTurnEvent& event) {
+    if (event.type == "turn.end") std::cout << *event.transcript << "\n";
+});
 
-- **`sample-tts-bytes.cpp`** - Basic TTS with byte output
-  - Demonstrates voice listing and selection
-  - Configurable audio formats (WAV, MP3, PCM)
-  - Emotion and speed control
-  - Saves generated audio to file
+cartesiapp::SttTurnsConfig config;
+config.model = cartesiapp::stt::models::INK_2;
+config.sample_rate = cartesiapp::sample_rate::SR_16000;
+client.connect(config);
 
-- **`sample-tts-streaming.cpp`** - Real-time TTS streaming
-  - WebSocket-based streaming audio generation
-  - Custom response listener implementation
-  - Real-time audio chunk processing
-  - Performance metrics (time to first byte)
+client.sendAudio(audioChunk); // the server decides when the turn ends
+```
 
-### Speech-to-Text Samples
+See [`samples/stt-turns-streaming/main.cpp`](samples/stt-turns-streaming/main.cpp).
 
-- **`sample-stt-file.cpp`** - Batch STT from audio files
-  - Supports MP3, WAV, and other audio formats
-  - Word-level timestamp extraction
-  - Language detection and configuration
+### Access tokens (client-side auth)
 
-- **`sample-stt-streaming.cpp`** - Real-time STT streaming
-  - WebSocket-based streaming transcription
-  - Live audio processing with chunked data
-  - Partial and final transcription results
-  - Custom audio encoding support
+```cpp
+cartesiapp::AuthClient auth(apiKey);
+cartesiapp::AccessTokenRequest request;
+request.grants = cartesiapp::AccessTokenGrants{};
+request.grants->tts = true;
+request.expires_in = 60;
 
-### Running the Samples
+auto token = auth.createAccessTokenTyped(request).token;
+// pass `token` as the `access_token` query parameter from a browser/mobile
+// client instead of embedding the long-lived API key
+```
+
+See [`samples/access-token/main.cpp`](samples/access-token/main.cpp).
+
+## Error handling
+
+REST and WebSocket protocol-level errors (Cartesia's `{"type":"error", ...}` payload) throw `cartesiapp::CartesiaApiException`, carrying a structured `ApiErrorDetail` (`status_code`, `error_code`, `title`, `message`, `doc_url`, `request_id`). Transport-level failures (DNS, TLS, connection loss) throw `std::runtime_error` from REST calls, or are reported via each streaming client's `setOnTransportError`/`setOnError` callback instead of an exception, since those fire asynchronously off the transport's receive thread.
+
+## Transport layer
+
+TTS/STT clients talk to two small interfaces — `transport::IHttpTransport` and `transport::IWebSocketTransport` — backed by `CurlHttpTransport` and, depending on platform, `LwsWebSocketTransport` (libwebsockets, POSIX) or `WinHttpWebSocketTransport` (WinHTTP, Windows). Every client constructor accepts one of these as an optional argument, so you can inject a fake for testing. See [docs/transport.md](docs/transport.md).
+
+## Project layout
+
+```
+lib/cartesiapp/
+  include/cartesiapp/
+    types.hpp, api_constants.hpp       shared types, constants, CartesiaApiException
+    voices_client.hpp                  VoicesClient
+    auth_client.hpp                    AuthClient
+    tts_client.hpp                     TtsRestClient, TtsRealtimeClient
+    stt_client.hpp                     SttRestClient, SttRealtimeClient, SttTurnsRealtimeClient
+    transport/                         IHttpTransport, IWebSocketTransport + backends
+    cartesiapp.hpp                     aggregator header
+  src/                                 client + transport implementations
+samples/                               one example per client, each its own CMake target
+```
+
+## Running the samples
 
 ```bash
-cd build/samples/Debug
-./CartesiaPP_Sample_TTS_Bytes.exe
-./CartesiaPP_Sample_TTS_Streaming.exe
-./CartesiaPP_Sample_STT_File.exe
-./CartesiaPP_Sample_STT_Streaming.exe
+export CARTESIA_API_KEY=sk_car_...
+cd build/samples
+./tts-bytes/CartesiaPP_Sample_TTS_Bytes
+./tts-sse/CartesiaPP_Sample_TTS_SSE
+./tts-streaming/CartesiaPP_Sample_TTS_Streaming
+./stt-file/CartesiaPP_Sample_STT_File
+./stt-streaming/CartesiaPP_Sample_STT_Streaming
+./stt-turns-streaming/CartesiaPP_Sample_STT_Turns_Streaming
+./access-token/CartesiaPP_Sample_Access_Token
 ```
 
-Each sample includes detailed logging and error handling to help you understand the API workflow.
+(`.exe` on Windows, under `build\samples\<name>\<Config>\`.)
 
-## API Feature Coverage
+## Known limitations
 
-CartesiaPP currently implements a subset of the full Cartesia API. Here's what's supported:
-
-### ✅ Implemented Features
-
-#### Core API
-
-- ✅ API status and version checking
-- ✅ Authentication via API keys
-- ✅ Multiple API version support (2024-06-10, 2024-11-13, 2025-04-16)
-
-#### Text-to-Speech (TTS)
-
-- ✅ Byte-based synthesis (REST API)
-- ✅ Real-time streaming synthesis (WebSocket)
-- ✅ Voice selection and management
-- ✅ Multiple output formats (WAV, MP3, PCM)
-- ✅ Audio encoding options (PCM_S16LE, PCM_F32LE, PCM_MULAW, PCM_ALAW)
-- ✅ Sample rate configuration (8kHz to 48kHz)
-- ✅ Emotion control (50+ emotions supported)
-- ✅ Speed and volume adjustment
-- ✅ Context management for streaming
-- ✅ Word and phoneme timestamp support
-- ✅ Multiple TTS models (Sonic-3, Sonic-2)
-
-#### Speech-to-Text (STT)
-
-- ✅ Batch transcription from files
-- ✅ Batch transcription from byte arrays
-- ✅ Real-time streaming transcription (WebSocket)
-- ✅ Multiple audio formats support
-- ✅ Word-level timestamps
-- ✅ Language specification
-- ✅ Audio encoding configuration
-- ✅ INK-Whisper model support
-
-#### Voice Management
-
-- ✅ List available voices with filtering
-- ✅ Voice details retrieval
-- ✅ Gender-based filtering
-- ✅ Owner/starred voice filtering
-- ✅ Pagination support
-
-### ❌ Missing Features (TODO)
-
-#### Voice Cloning & Management
-
-- ❌ Voice cloning from audio samples
-- ❌ Custom voice creation and upload
-- ❌ Voice deletion
-- ❌ Voice sharing and privacy controls
-- ❌ Voice embedding management
-
-#### Advanced TTS Features
-
-- ❌ Server-Sent Events (SSE) streaming
-- ❌ Pronunciation dictionary support
-- ❌ Voice embedding mode
-- ❌ Advanced generation controls (pitch, emphasis)
-- ❌ Multi-speaker synthesis
-
-#### Advanced STT Features
-
-- ❌ Language auto-detection
-- ❌ Custom vocabulary/models
-- ❌ Confidence scores
-- ❌ Speaker diarization
-- ❌ Advanced audio preprocessing
-
-#### Conversation Agents
-
-- ❌ Agent creation and management
-- ❌ Agent deployment
-- ❌ Phone number integration
-- ❌ Webhook configuration
-- ❌ Conversation metrics and analytics
-- ❌ Git repository integration
-
-#### Enterprise Features
-
-- ❌ Usage analytics and metrics
-- ❌ Rate limiting information
-- ❌ Billing and quota management
-- ❌ Team/organization management
-- ❌ Audit logging
-
-### Roadmap
-
-#### Phase 1: Voice Management
-
-- [ ] Implement voice cloning API
-- [ ] Add voice deletion functionality
-- [ ] Support voice privacy controls
-
-#### Phase 2: Advanced TTS
-
-- [ ] Add Server-Sent Events (SSE) support
-- [ ] Implement pronunciation dictionary features
-- [ ] Support voice embedding mode
-
-#### Phase 3: Enterprise Features
-
-- [ ] Add usage metrics and analytics
-- [ ] Implement rate limiting support
-- [ ] Add billing/quota information APIs
-
-#### Phase 4: Conversation Agents
-
-- [ ] Basic agent management
-- [ ] Agent deployment support
-- [ ] Webhook integration
-
-Contributions are welcome! See the missing features above for areas where help is needed.
+- Voice cloning/upload/update/delete, the Infill API, Datasets, API key management, and Conversational Agents are out of scope for this library (it targets TTS/STT specifically) — Voices support is read-only (list/get).
+- No automated test suite yet; the transport interfaces exist partly to make one possible.
+- No CMake package config (`find_package(cartesiapp)`) yet — consume via `add_subdirectory` or `FetchContent`.
 
 ## License
 

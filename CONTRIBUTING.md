@@ -17,26 +17,33 @@ Thank you for your interest in contributing to CartesiaPP! This document provide
 
 - CMake 3.16 or higher
 - C++17 compatible compiler
-- vcpkg package manager
 - Git
+
+All other dependencies (spdlog, nlohmann-json, mbedTLS, curl, libwebsockets/WinHTTP,
+CLI11, cppcodec) are fetched and built from source via CMake FetchContent —
+no vcpkg, no Boost, nothing to install manually.
 
 ### Building
 
 ```bash
 git clone https://github.com/fatehmtd/cartesiapp.git
 cd cartesiapp
-cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=[vcpkg-root]/scripts/buildsystems/vcpkg.cmake
+cmake -B build
 cmake --build build
 ```
 
 ### Running Tests
 
 ```bash
-cd build/samples/Debug
-./CartesiaPP_Sample_TTS_Bytes.exe
-./CartesiaPP_Sample_TTS_Streaming.exe
-./CartesiaPP_Sample_STT_File.exe
-./CartesiaPP_Sample_STT_Streaming.exe
+export CARTESIA_API_KEY=sk_car_...
+cd build/samples
+./tts-bytes/CartesiaPP_Sample_TTS_Bytes
+./tts-sse/CartesiaPP_Sample_TTS_SSE
+./tts-streaming/CartesiaPP_Sample_TTS_Streaming
+./stt-file/CartesiaPP_Sample_STT_File
+./stt-streaming/CartesiaPP_Sample_STT_Streaming
+./stt-turns-streaming/CartesiaPP_Sample_STT_Turns_Streaming
+./access-token/CartesiaPP_Sample_Access_Token
 ```
 
 ## How to Contribute
@@ -59,13 +66,12 @@ cd build/samples/Debug
 
 #### Areas for Contribution
 
-See the [README](README.md) for a comprehensive list of missing features, including:
+See [docs/api_coverage.md](docs/api_coverage.md) and the README's "Known limitations" section
+for what's out of scope today, including:
 
-- Voice cloning and management
-- Advanced TTS features (SSE, pronunciation dictionaries)
-- Advanced STT features (language detection, confidence scores)
-- Conversation agents
-- Enterprise features
+- Voice cloning, update, delete, and localization
+- Infill, Datasets, API Key management
+- Conversational Agents
 
 #### Code Style
 
@@ -101,18 +107,18 @@ Fixes #123
 
 ### Adding New Endpoints
 
-1. Update request/response structures in `cartesiapp_request.hpp` and `cartesiapp_response.hpp`
-2. Implement the HTTP client logic in `cartesiapp_boost_impl.hpp`
-3. Add the public API method to `cartesiapp.hpp` and `cartesiapp.cpp`
-4. Create or update sample applications to demonstrate usage
-5. Update the README feature matrix
+1. Add request/response structs to the relevant domain client header
+   (`voices_client.hpp`, `auth_client.hpp`, `tts_client.hpp`, `stt_client.hpp`)
+2. Implement the method in the matching `.cpp`, using `transport::IHttpTransport`
+   (REST) or `transport::IWebSocketTransport` (streaming) — see `docs/transport.md`
+3. Create or update a sample application under `samples/` to demonstrate usage
+4. Update `docs/api_coverage.md` and the README
 
 ### WebSocket Features
 
-1. Add event constants to the appropriate namespace
-2. Update listener interfaces with new callback methods
-3. Implement message parsing in the WebSocket client
-4. Test with streaming samples
+1. Add any new event/message types to the relevant client's parser
+2. Add `setOnX` callback registration methods following the existing naming pattern
+3. Test against the real API with a streaming sample
 
 ## Testing
 

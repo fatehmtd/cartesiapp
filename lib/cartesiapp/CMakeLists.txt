@@ -1,103 +1,80 @@
 cmake_minimum_required(VERSION 3.16)
-
-project(CartesiaPP_Lib VERSION 0.1.0 LANGUAGES CXX)
+project(cartesiapp LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
 
-include(FetchContent)
-include(GNUInstallDirs)
+# ---------------------------------------------------------------------------
+# Library target
+# ---------------------------------------------------------------------------
 
-# add Boost
-find_package(Boost REQUIRED COMPONENTS)
-
-if(NOT Boost_FOUND)
-    message(FATAL_ERROR "Boost not found. Please install Boost or set BOOST_ROOT.")
+if(WIN32)
+    set(CARTESIAPP_WS_TRANSPORT_SRC src/transport/winhttp_websocket_transport.cpp)
+else()
+    set(CARTESIAPP_WS_TRANSPORT_SRC src/transport/lws_websocket_transport.cpp)
 endif()
 
-# Debug: Print Boost information
-message(STATUS "Boost_FOUND: ${Boost_FOUND}")
-message(STATUS "Boost_INCLUDE_DIRS: ${Boost_INCLUDE_DIRS}")
-message(STATUS "Boost_LIBRARY_DIRS: ${Boost_LIBRARY_DIRS}")
-message(STATUS "Boost_LIBRARIES: ${Boost_LIBRARIES}")
-
-# add OpenSSL
-find_package(OpenSSL REQUIRED)
-
-if(NOT OpenSSL_FOUND)
-    message(FATAL_ERROR "OpenSSL not found. Please install OpenSSL or set OPENSSL_ROOT_DIR.")
-endif()
-
-# add spdlog for logging
-if(NOT TARGET spdlog::spdlog)
-    find_package(spdlog REQUIRED CONFIG)
-endif()
-
-if(NOT TARGET nlohmann_json::nlohmann_json)
-    find_package(nlohmann_json REQUIRED CONFIG)
-endif()
-
-# fetch base64
-set(BASE64_ENABLE_TESTING OFF CACHE BOOL "Disable base64 testing" FORCE)
-FetchContent_Declare(
-    base64
-    GIT_REPOSITORY https://github.com/tobiaslocker/base64.git
-)
-FetchContent_MakeAvailable(base64)
-
-include_directories(${Boost_INCLUDE_DIRS})
-include_directories(${OPENSSL_INCLUDE_DIR})
-
-# define the library
 add_library(cartesiapp STATIC
-    src/cartesiapp.cpp
-    src/cartesiapp_request.cpp
-    src/cartesiapp_response.cpp
-    src/streaming_stt.cpp
-    src/streaming_tts.cpp
-    include/cartesiapp/cartesiapp.hpp
-    include/cartesiapp/streaming_stt.hpp
-    include/cartesiapp/streaming_tts.hpp
+    src/voices_client.cpp
+    src/auth_client.cpp
+    src/tts_client.cpp
+    src/stt_client.cpp
+    src/transport/curl_http_transport.cpp
+    ${CARTESIAPP_WS_TRANSPORT_SRC}
 )
 
-target_include_directories(cartesiapp PRIVATE
-    ./include/cartesiapp
+target_include_directories(cartesiapp
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
 )
+
+if(CARTESIAPP_CACERT_PATH)
+    target_compile_definitions(cartesiapp
+        PRIVATE
+            CARTESIAPP_DEFAULT_CACERT_PATH="${CARTESIAPP_CACERT_PATH}"
+    )
+endif()
 
 target_link_libraries(cartesiapp
     PRIVATE
-    spdlog::spdlog
-    nlohmann_json::nlohmann_json
-    ${OPENSSL_LIBRARIES}
-    base64
+        libcurl
+        spdlog::spdlog
+        nlohmann_json::nlohmann_json
+        cppcodec
 )
 
-# Generate export header
-include(GenerateExportHeader)
-generate_export_header(cartesiapp
-    BASE_NAME cartesiapp
-    EXPORT_FILE_NAME cartesiapp_export.hpp
+if(WIN32)
+    target_compile_definitions(cartesiapp PRIVATE _WIN32_WINNT=0x0602 WIN32_LEAN_AND_MEAN)
+    target_link_libraries(cartesiapp PRIVATE winhttp ws2_32 crypt32)
+else()
+    target_link_libraries(cartesiapp PRIVATE websockets)
+endif()
+
+# ---------------------------------------------------------------------------
+# Install rules
+# ---------------------------------------------------------------------------
+
+include(GNUInstallDirs)
+
+install(
+    TARGETS cartesiapp
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
 
-target_include_directories(cartesiapp PUBLIC
-    $<INSTALL_INTERFACE:include> # For installed package
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> # For direct build - users will include as <cartesiapp/header.hpp>
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}> # To export the symbols header
+install(
+    DIRECTORY include/cartesiapp
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
 
-# Installation rules
-install(TARGETS cartesiapp
-    EXPORT cartesiappTargets
-    RUNTIME DESTINATION bin
-    LIBRARY DESTINATION lib
-    ARCHIVE DESTINATION lib
-    INCLUDES DESTINATION include)
-
-install(DIRECTORY include/cartesiapp/
-    DESTINATION include/cartesiapp
-    FILES_MATCHING PATTERN "*.hpp"
-    PATTERN "impl" EXCLUDE)
-
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cartesiapp_export.hpp
-    DESTINATION include/cartesiapp)
+# Installed consumers: the compiled-in cacert.pem path points at the build
+# tree, which won't exist once installed/relocated. Ship a copy alongside the
+# install and pass its path explicitly via each client's ca_file_path
+# constructor argument (see docs/transport.md).
+if(CARTESIAPP_CACERT_PATH)
+    install(
+        FILES ${CARTESIAPP_CACERT_PATH}
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/cartesiapp
+    )
+endif()
